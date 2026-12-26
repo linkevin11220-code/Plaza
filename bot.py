@@ -451,21 +451,10 @@ bot = commands.Bot(command_prefix="!", intents=intents)
 @bot.event
 async def on_ready():
     for guild in bot.guilds:
-        bot.tree.copy_global_to(guild=guild)
+        bot.tree.clear_commands(guild=guild)
         await bot.tree.sync(guild=guild)
-    print(f"Synced commands to {len(bot.guilds)} server(s) as {bot.user}")
-
-@bot.tree.command(name="setup", description="Open the Plaza Setup menu")
-@app_commands.default_permissions(administrator=True)
-async def setup(interaction: discord.Interaction):
-    await interaction.response.send_message(embed=build_main_setup_embed(), view=MainSetupView(), ephemeral=True)
-
-@bot.tree.command(name="staff-panel", description="Open the interactive Staff Moderation Panel")
-async def staff_panel(interaction: discord.Interaction):
-    if not has_perm(interaction, "staff_panel_roles"):
-        await interaction.response.send_message("❌ You do not have permission to use `/staff-panel`.", ephemeral=True)
-        return
-    await interaction.response.send_message(embed=build_staff_panel_embed(interaction.user), view=StaffPanelView(interaction.user.id), ephemeral=True)
+    await bot.tree.sync()
+    print(f"Cleaned duplicates and synced commands as {bot.user}")
 
 async def execute_action(interaction: discord.Interaction, module_key: str, perm_key: str, user: discord.Member, rank: str, reason: str, inf_type: str = "N/A", proof: discord.Attachment = None):
     if not has_perm(interaction, perm_key):
@@ -509,13 +498,25 @@ INFRACTION_TYPES = [
     app_commands.Choice(name="Termination", value="Termination"),
 ]
 
-@bot.tree.command(name="infract", description="Issue an infraction to a member")
-@app_commands.choices(infraction_type=INFRACTION_TYPES)
-async def infract(interaction: discord.Interaction, user: discord.Member, infraction_type: app_commands.Choice[str], rank: str, reason: str, proof: discord.Attachment = None):
-    await execute_action(interaction, "infractions", "infract_roles", user, rank, reason, infraction_type.value, proof)
+@bot.tree.command(name="setup", description="Open the Plaza Setup menu")
+@app_commands.default_permissions(administrator=True)
+async def setup(interaction: discord.Interaction):
+    await interaction.response.send_message(embed=build_main_setup_embed(), view=MainSetupView(), ephemeral=True)
+
+@bot.tree.command(name="staff-panel", description="Open the interactive Staff Moderation Panel")
+async def staff_panel(interaction: discord.Interaction):
+    if not has_perm(interaction, "staff_panel_roles"):
+        await interaction.response.send_message("❌ You do not have permission to use `/staff-panel`.", ephemeral=True)
+        return
+    await interaction.response.send_message(embed=build_staff_panel_embed(interaction.user), view=StaffPanelView(interaction.user.id), ephemeral=True)
 
 @bot.tree.command(name="promote", description="Promote a member")
 async def promote(interaction: discord.Interaction, user: discord.Member, rank: str, reason: str, proof: discord.Attachment = None):
     await execute_action(interaction, "promotions", "promote_roles", user, rank, reason, "Promotion", proof)
+
+@bot.tree.command(name="infract", description="Issue an infraction to a member")
+@app_commands.choices(infraction_type=INFRACTION_TYPES)
+async def infract(interaction: discord.Interaction, user: discord.Member, infraction_type: app_commands.Choice[str], rank: str, reason: str, proof: discord.Attachment = None):
+    await execute_action(interaction, "infractions", "infract_roles", user, rank, reason, infraction_type.value, proof)
 
 bot.run(os.environ["DISCORD_TOKEN"])
