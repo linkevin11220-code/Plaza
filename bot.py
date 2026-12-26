@@ -61,7 +61,7 @@ def build_main_setup_embed():
         description=(
             "🕓 Select **an option** to setup your server.\n\n"
             "❤️ Community Server\n"
-            "> If you ever have any issues with the bot or require assistance come and talk to someone in our Community Server https://discord.gg/GJbP8asQXu"
+            "> If you ever have any issues with the bot or require assistance come and talk to someone in our Community Server. https://discord.gg"
         ),
         color=discord.Color.blurple()
     )
@@ -406,8 +406,10 @@ bot = commands.Bot(command_prefix="!", intents=intents)
 
 @bot.event
 async def on_ready():
-    await bot.tree.sync()
-    print(f"Logged in as {bot.user}")
+    for guild in bot.guilds:
+        bot.tree.copy_global_to(guild=guild)
+        await bot.tree.sync(guild=guild)
+    print(f"Synced commands to {len(bot.guilds)} server(s) as {bot.user}")
 
 @bot.tree.command(name="setup", description="Open the Plaza Setup menu")
 @app_commands.default_permissions(administrator=True)
