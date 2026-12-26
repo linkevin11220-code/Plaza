@@ -44,7 +44,7 @@ def build_main_setup_embed():
         description=(
             "🕓 Select **an option** to setup your server.\n\n"
             "❤️ Community Server\n"
-            "> If you ever have any issues with the bot or require assistance come and talk to someone in our Community Server. https://discord.gg"
+            "> If you ever have any issues with the bot or require assistance come and talk to someone in our Community Server. https://discord.gg/GJbP8asQXu"
         ),
         color=discord.Color.blurple()
     )
