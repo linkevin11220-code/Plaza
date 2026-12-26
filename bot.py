@@ -10,12 +10,7 @@ DEFAULT_CONFIG = {
     "permissions": {
         "infract_roles": [],
         "promote_roles": [],
-        "staff_panel_roles": [],
-        "warn_roles": [],
-        "kick_roles": [],
-        "softban_roles": [],
-        "ban_roles": [],
-        "unban_roles": []
+        "staff_panel_roles": []
     },
     "infractions": {
         "channel_id": None,
@@ -37,14 +32,9 @@ DEFAULT_CONFIG = {
 }
 
 PERM_LABELS = {
-    "infract_roles": "/infract Command",
-    "promote_roles": "/promote Command",
-    "staff_panel_roles": "/staff-panel Access",
-    "warn_roles": "Panel: Warn Member",
-    "kick_roles": "Panel: Kick Member",
-    "softban_roles": "Panel: Softban Member",
-    "ban_roles": "Panel: Ban Member",
-    "unban_roles": "Panel: Unban User"
+    "infract_roles": "/infract",
+    "promote_roles": "/promote",
+    "staff_panel_roles": "/staff-panel"
 }
 
 def load_config():
@@ -71,7 +61,7 @@ def build_main_setup_embed():
         description=(
             "🕓 Select **an option** to setup your server.\n\n"
             "❤️ Community Server\n"
-            "> If you ever have any issues with the bot or require assistance come and talk to someone in our Community Server. https://discord.gg"
+            "> If you ever have any issues with the bot or require assistance come and talk to someone in our Community Server https://discord.gg/GJbP8asQXu"
         ),
         color=discord.Color.blurple()
     )
@@ -79,15 +69,15 @@ def build_main_setup_embed():
 def build_permissions_embed(config: dict, selected_key: str):
     embed = discord.Embed(
         title="Manage Permissions",
-        description=f"Currently editing: **{PERM_LABELS[selected_key]}**\nChoose a command from the first dropdown, then pick allowed roles below.",
+        description=f"Editing command: **`{PERM_LABELS[selected_key]}`**\nPick a command from the first dropdown, then choose which roles can run it.",
         color=discord.Color.blurple()
     )
     for key, label in PERM_LABELS.items():
         roles = [f"<@&{r}>" for r in config["permissions"].get(key, [])]
         embed.add_field(
-            name=label,
+            name=f"`{label}`",
             value=", ".join(roles) if roles else "*Admin only*",
-            inline=True
+            inline=False
         )
     return embed
 
@@ -270,10 +260,10 @@ class BackToConfigSelect(discord.ui.Select):
 class PermCommandSelect(discord.ui.Select):
     def __init__(self, current_key: str):
         options = [
-            discord.SelectOption(label=label, value=key, default=(key == current_key))
+            discord.SelectOption(label=label, value=key, description=f"Set roles allowed to run {label}", default=(key == current_key))
             for key, label in PERM_LABELS.items()
         ]
-        super().__init__(placeholder="Select command/action to edit", min_values=1, max_values=1, options=options)
+        super().__init__(placeholder="Select a command", min_values=1, max_values=1, options=options)
 
     async def callback(self, interaction: discord.Interaction):
         key = self.values[0]
@@ -382,35 +372,32 @@ class StaffPanelView(discord.ui.View):
         if interaction.user.id != self.owner_id:
             await interaction.response.send_message("❌ Only the user who ran `/staff-panel` can use this panel.", ephemeral=True)
             return False
+        if not has_perm(interaction, "staff_panel_roles"):
+            await interaction.response.send_message("❌ You no longer have permission to use `/staff-panel`.", ephemeral=True)
+            return False
         return True
 
-    async def start_member_action(self, interaction: discord.Interaction, action: str, perm_key: str):
-        if not has_perm(interaction, perm_key):
-            await interaction.response.send_message("❌ You do not have permission for this action.", ephemeral=True)
-            return
+    async def start_member_action(self, interaction: discord.Interaction, action: str):
         await interaction.response.send_message(f"Select the member you want to **{action}**:", view=MemberSelectView(action), ephemeral=True)
 
     @discord.ui.button(label="Warn", style=discord.ButtonStyle.secondary, emoji="⚠️")
     async def warn_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.start_member_action(interaction, "warn", "warn_roles")
+        await self.start_member_action(interaction, "warn")
 
     @discord.ui.button(label="Kick", style=discord.ButtonStyle.primary, emoji="👢")
     async def kick_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.start_member_action(interaction, "kick", "kick_roles")
+        await self.start_member_action(interaction, "kick")
 
     @discord.ui.button(label="Softban", style=discord.ButtonStyle.primary, emoji="🧹")
     async def softban_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.start_member_action(interaction, "softban", "softban_roles")
+        await self.start_member_action(interaction, "softban")
 
     @discord.ui.button(label="Ban", style=discord.ButtonStyle.danger, emoji="🔨")
     async def ban_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.start_member_action(interaction, "ban", "ban_roles")
+        await self.start_member_action(interaction, "ban")
 
     @discord.ui.button(label="Unban", style=discord.ButtonStyle.success, emoji="🔓")
     async def unban_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not has_perm(interaction, "unban_roles"):
-            await interaction.response.send_message("❌ You do not have permission to unban.", ephemeral=True)
-            return
         await interaction.response.send_modal(UnbanModal())
 
 intents = discord.Intents.default()
@@ -430,7 +417,7 @@ async def setup(interaction: discord.Interaction):
 @bot.tree.command(name="staff-panel", description="Open the interactive Staff Moderation Panel")
 async def staff_panel(interaction: discord.Interaction):
     if not has_perm(interaction, "staff_panel_roles"):
-        await interaction.response.send_message("❌ You do not have permission to open the Staff Panel.", ephemeral=True)
+        await interaction.response.send_message("❌ You do not have permission to use `/staff-panel`.", ephemeral=True)
         return
     await interaction.response.send_message(embed=build_staff_panel_embed(interaction.user), view=StaffPanelView(interaction.user.id), ephemeral=True)
 
