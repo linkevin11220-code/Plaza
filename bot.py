@@ -24,7 +24,7 @@ DEFAULT_CONFIG = {
         "channel_id": None,
         "log_channel_id": None,
         "embed_title": "Staff Infraction",
-        "embed_description": "**User:** {user}\n**Rank:** {rank}\n**Type:** {type}\n**Reason:** {reason}\n**Issued By:** {moderator}",
+        "embed_description": "**User:** {user}\n**Type:** {type}\n**Reason:** {reason}\n**Issued By:** {moderator}",
         "embed_color": "ED4245"
     },
     "promotions": {
@@ -50,11 +50,11 @@ CMD_PERM_LABELS = {
 }
 
 PANEL_PERM_LABELS = {
-    "warn_roles": "Warn Member",
-    "kick_roles": "Kick Member",
-    "softban_roles": "Softban Member",
-    "ban_roles": "Ban Member",
-    "unban_roles": "Unban User"
+    "warn_roles": "Warn",
+    "kick_roles": "Kick",
+    "softban_roles": "Softban",
+    "ban_roles": "Ban",
+    "unban_roles": "Unban"
 }
 
 def load_config():
@@ -107,13 +107,13 @@ def build_main_setup_embed():
         color=discord.Color.blurple()
     )
 
-def build_permissions_embed(config: dict, selected_key: str, labels_dict: dict, title_text: str):
+def build_permissions_embed(config: dict, selected_key: str):
     embed = discord.Embed(
-        title=title_text,
-        description=f"Editing: **`{labels_dict[selected_key]}`**\nPick an option from the first dropdown, then select which roles can use it.",
+        title="Manage Command Permissions",
+        description=f"Editing: **`{CMD_PERM_LABELS[selected_key]}`**\nPick a command from the first dropdown, then select which roles can use it.",
         color=discord.Color.blurple()
     )
-    for key, label in labels_dict.items():
+    for key, label in CMD_PERM_LABELS.items():
         roles = [f"<@&{r}>" for r in config["permissions"].get(key, [])]
         embed.add_field(name=f"`{label}`", value=", ".join(roles) if roles else "*Admin only*", inline=False)
     return embed
@@ -122,6 +122,7 @@ def build_module_embed(module_key: str, title_label: str, config: dict):
     data = config[module_key]
     ch = f"<#{data['channel_id']}>" if data["channel_id"] else "*Not set*"
     log_ch = f"<#{data['log_channel_id']}>" if data["log_channel_id"] else "*Not set*"
+    vars_hint = "`{user}`, `{rank}`, `{reason}`, `{moderator}`, `{proof}`" if module_key == "promotions" else "`{user}`, `{type}`, `{reason}`, `{moderator}`, `{proof}`"
     return discord.Embed(
         title=f"{title_label} Settings",
         description=(
@@ -130,26 +131,28 @@ def build_module_embed(module_key: str, title_label: str, config: dict):
             f"**Embed Title:** `{data['embed_title']}`\n"
             f"**Embed Color:** `#{data['embed_color']}`\n"
             f"**Embed Description:**\n```{data['embed_description']}```\n"
-            "*Vars: `{user}`, `{rank}`, `{type}`, `{reason}`, `{moderator}`, `{proof}`*"
+            f"*Vars: {vars_hint}*"
         ),
         color=int(data["embed_color"], 16)
     )
 
-def build_staff_panel_setup_embed(config: dict):
+def build_staff_panel_setup_embed(config: dict, selected_action: str = "warn_roles"):
     sp = config["staff_panel"]
     log_ch = sp["log_channel_id"]
     ch_text = f"<#{log_ch}>" if log_ch else "*Not set*"
-    return discord.Embed(
+    embed = discord.Embed(
         title="Staff Panel Settings",
         description=(
             f"**Moderation Logs Channel:** {ch_text}\n"
-            f"**Embed Title:** `{sp['embed_title']}`\n"
-            f"**Embed Color:** `#{sp['embed_color']}`\n"
-            f"**Embed Description:**\n```{sp['embed_description']}```\n"
-            "*Var: `{user}`*"
+            f"**Editing Action:** **{PANEL_PERM_LABELS[selected_action]}**\n"
+            "Pick an action in the dropdown below and select which roles can use it."
         ),
         color=int(sp["embed_color"], 16)
     )
+    for key, label in PANEL_PERM_LABELS.items():
+        roles = [f"<@&{r}>" for r in config["permissions"].get(key, [])]
+        embed.add_field(name=label, value=", ".join(roles) if roles else "*Admin only*", inline=True)
+    return embed
 
 def build_staff_panel_embed(user: discord.Member):
     sp = load_config()["staff_panel"]
@@ -285,16 +288,13 @@ class MainConfigSelect(discord.ui.Select):
         config = load_config()
         choice = self.values[0]
         if choice == "permissions":
-            await interaction.response.edit_message(
-                embed=build_permissions_embed(config, "infract_roles", CMD_PERM_LABELS, "Manage Command Permissions"),
-                view=PermissionsView("infract_roles", CMD_PERM_LABELS, "Manage Command Permissions")
-            )
+            await interaction.response.edit_message(embed=build_permissions_embed(config, "infract_roles"), view=PermissionsView("infract_roles"))
         elif choice == "infractions":
             await interaction.response.edit_message(embed=build_module_embed("infractions", "Infractions", config), view=ModuleConfigView("infractions", "Infractions"))
         elif choice == "promotions":
             await interaction.response.edit_message(embed=build_module_embed("promotions", "Promotions", config), view=ModuleConfigView("promotions", "Promotions"))
         elif choice == "staff_panel":
-            await interaction.response.edit_message(embed=build_staff_panel_setup_embed(config), view=StaffPanelSetupView())
+            await interaction.response.edit_message(embed=build_staff_panel_setup_embed(config, "warn_roles"), view=StaffPanelSetupView("warn_roles"))
 
 class MainSetupView(discord.ui.View):
     def __init__(self):
@@ -310,38 +310,30 @@ class BackToConfigSelect(discord.ui.Select):
         await interaction.response.edit_message(embed=build_main_setup_embed(), view=MainSetupView())
 
 class PermOptionSelect(discord.ui.Select):
-    def __init__(self, current_key: str, labels_dict: dict, title_text: str):
-        self.labels_dict = labels_dict
-        self.title_text = title_text
-        options = [discord.SelectOption(label=label, value=key, default=(key == current_key)) for key, label in labels_dict.items()]
-        super().__init__(placeholder="Select option to edit", min_values=1, max_values=1, options=options)
+    def __init__(self, current_key: str):
+        options = [discord.SelectOption(label=label, value=key, default=(key == current_key)) for key, label in CMD_PERM_LABELS.items()]
+        super().__init__(placeholder="Select command to edit", min_values=1, max_values=1, options=options)
 
     async def callback(self, interaction: discord.Interaction):
         key = self.values[0]
-        await interaction.response.edit_message(
-            embed=build_permissions_embed(load_config(), key, self.labels_dict, self.title_text),
-            view=PermissionsView(key, self.labels_dict, self.title_text)
-        )
+        await interaction.response.edit_message(embed=build_permissions_embed(load_config(), key), view=PermissionsView(key))
 
 class PermRoleSelect(discord.ui.RoleSelect):
-    def __init__(self, perm_key: str, labels_dict: dict, title_text: str):
-        super().__init__(placeholder=f"Select roles for {labels_dict[perm_key]}", min_values=0, max_values=10)
-        self.perm_key, self.labels_dict, self.title_text = perm_key, labels_dict, title_text
+    def __init__(self, perm_key: str):
+        super().__init__(placeholder=f"Select roles for {CMD_PERM_LABELS[perm_key]}", min_values=0, max_values=10)
+        self.perm_key = perm_key
 
     async def callback(self, interaction: discord.Interaction):
         config = load_config()
         config["permissions"][self.perm_key] = [r.id for r in self.values]
         save_config(config)
-        await interaction.response.edit_message(
-            embed=build_permissions_embed(config, self.perm_key, self.labels_dict, self.title_text),
-            view=PermissionsView(self.perm_key, self.labels_dict, self.title_text)
-        )
+        await interaction.response.edit_message(embed=build_permissions_embed(config, self.perm_key), view=PermissionsView(self.perm_key))
 
 class PermissionsView(discord.ui.View):
-    def __init__(self, perm_key: str, labels_dict: dict, title_text: str):
+    def __init__(self, perm_key: str):
         super().__init__(timeout=300)
-        self.add_item(PermOptionSelect(perm_key, labels_dict, title_text))
-        self.add_item(PermRoleSelect(perm_key, labels_dict, title_text))
+        self.add_item(PermOptionSelect(perm_key))
+        self.add_item(PermRoleSelect(perm_key))
         self.add_item(BackToConfigSelect())
 class ModuleChannelSelect(discord.ui.ChannelSelect):
     def __init__(self, module_key: str, title_label: str, field_key: str, placeholder: str):
@@ -374,31 +366,46 @@ class ModuleConfigView(discord.ui.View):
         self.add_item(BackToConfigSelect())
 
 class StaffPanelLogSelect(discord.ui.ChannelSelect):
-    def __init__(self):
+    def __init__(self, action_key: str):
         super().__init__(placeholder="Select moderation logs channel", channel_types=[discord.ChannelType.text], min_values=1, max_values=1)
+        self.action_key = action_key
 
     async def callback(self, interaction: discord.Interaction):
         config = load_config()
         config["staff_panel"]["log_channel_id"] = self.values[0].id
         save_config(config)
-        await interaction.response.edit_message(embed=build_staff_panel_setup_embed(config), view=StaffPanelSetupView())
+        await interaction.response.edit_message(embed=build_staff_panel_setup_embed(config, self.action_key), view=StaffPanelSetupView(self.action_key))
 
-class StaffPanelManagePermsButton(discord.ui.Button):
-    def __init__(self):
-        super().__init__(label="Manage Permissions", style=discord.ButtonStyle.primary, emoji="🛡️")
+class PanelActionPermSelect(discord.ui.Select):
+    def __init__(self, current_key: str):
+        options = [
+            discord.SelectOption(label=f"Permissions: {label}", value=key, description=f"Choose roles allowed to {label.lower()}", default=(key == current_key))
+            for key, label in PANEL_PERM_LABELS.items()
+        ]
+        super().__init__(placeholder="Select Staff Panel action to edit", min_values=1, max_values=1, options=options)
 
     async def callback(self, interaction: discord.Interaction):
-        await interaction.response.edit_message(
-            embed=build_permissions_embed(load_config(), "warn_roles", PANEL_PERM_LABELS, "Staff Panel Action Permissions"),
-            view=PermissionsView("warn_roles", PANEL_PERM_LABELS, "Staff Panel Action Permissions")
-        )
+        key = self.values[0]
+        await interaction.response.edit_message(embed=build_staff_panel_setup_embed(load_config(), key), view=StaffPanelSetupView(key))
+
+class PanelActionRoleSelect(discord.ui.RoleSelect):
+    def __init__(self, action_key: str):
+        super().__init__(placeholder=f"Select roles allowed to use {PANEL_PERM_LABELS[action_key]}", min_values=0, max_values=10)
+        self.action_key = action_key
+
+    async def callback(self, interaction: discord.Interaction):
+        config = load_config()
+        config["permissions"][self.action_key] = [r.id for r in self.values]
+        save_config(config)
+        await interaction.response.edit_message(embed=build_staff_panel_setup_embed(config, self.action_key), view=StaffPanelSetupView(self.action_key))
 
 class StaffPanelSetupView(discord.ui.View):
-    def __init__(self):
+    def __init__(self, action_key: str = "warn_roles"):
         super().__init__(timeout=300)
-        self.add_item(StaffPanelLogSelect())
+        self.add_item(StaffPanelLogSelect(action_key))
+        self.add_item(PanelActionPermSelect(action_key))
+        self.add_item(PanelActionRoleSelect(action_key))
         self.add_item(CustomizeEmbedButton("staff_panel", "Staff Panel"))
-        self.add_item(StaffPanelManagePermsButton())
         self.add_item(BackToConfigSelect())
 
 class TargetMemberSelect(discord.ui.UserSelect):
@@ -488,10 +495,9 @@ bot = commands.Bot(command_prefix="!", intents=intents)
 @bot.event
 async def on_ready():
     for guild in bot.guilds:
-        bot.tree.clear_commands(guild=guild)
+        bot.tree.copy_global_to(guild=guild)
         await bot.tree.sync(guild=guild)
-    await bot.tree.sync()
-    print(f"Synced commands as {bot.user}")
+    print(f"Instantly synced commands to {len(bot.guilds)} server(s) as {bot.user}")
 
 async def execute_action(interaction: discord.Interaction, module_key: str, perm_key: str, user: discord.Member, rank: str, reason: str, inf_type: str, proof: discord.Attachment, add_role: discord.Role, remove_role: discord.Role):
     if not has_perm(interaction, perm_key):
@@ -540,6 +546,7 @@ INFRACTION_TYPES = [
     app_commands.Choice(name="Strike 1", value="Strike 1"),
     app_commands.Choice(name="Strike 2", value="Strike 2"),
     app_commands.Choice(name="Strike 3", value="Strike 3"),
+    app_commands.Choice(name="Under Investigation", value="Under Investigation"),
     app_commands.Choice(name="Suspension", value="Suspension"),
     app_commands.Choice(name="Termination", value="Termination"),
 ]
@@ -562,8 +569,8 @@ async def promote(interaction: discord.Interaction, user: discord.Member, rank: 
 
 @bot.tree.command(name="infract", description="Issue an infraction to a member")
 @app_commands.choices(infraction_type=INFRACTION_TYPES)
-async def infract(interaction: discord.Interaction, user: discord.Member, infraction_type: app_commands.Choice[str], rank: str, reason: str, add_role: discord.Role = None, remove_role: discord.Role = None, proof: discord.Attachment = None):
-    await execute_action(interaction, "infractions", "infract_roles", user, rank, reason, infraction_type.value, proof, add_role, remove_role)
+async def infract(interaction: discord.Interaction, user: discord.Member, infraction_type: app_commands.Choice[str], reason: str, add_role: discord.Role = None, remove_role: discord.Role = None, proof: discord.Attachment = None):
+    await execute_action(interaction, "infractions", "infract_roles", user, "", reason, infraction_type.value, proof, add_role, remove_role)
 
 @bot.tree.command(name="warnings", description="View a member's warning and infraction history")
 async def warnings(interaction: discord.Interaction, user: discord.Member):
