@@ -1,16 +1,19 @@
 import os
 import json
+from datetime import datetime
 import discord
 from discord import app_commands
 from discord.ext import commands
 
 CONFIG_FILE = "config.json"
+WARNINGS_FILE = "warnings.json"
 
 DEFAULT_CONFIG = {
     "permissions": {
         "infract_roles": [],
         "promote_roles": [],
         "staff_panel_roles": [],
+        "warnings_roles": [],
         "warn_roles": [],
         "kick_roles": [],
         "softban_roles": [],
@@ -32,14 +35,18 @@ DEFAULT_CONFIG = {
         "embed_color": "57F287"
     },
     "staff_panel": {
-        "log_channel_id": None
+        "log_channel_id": None,
+        "embed_title": "🛡️ Staff Moderation Panel",
+        "embed_description": "Welcome, {user}. Select a moderation action below.\n\n• **Warn:** Log an official warning & DM the member\n• **Kick:** Remove the member from the server\n• **Softban:** Ban & immediately unban to clear 7 days of messages\n• **Ban / Unban:** Permanently ban a member or unban by User ID",
+        "embed_color": "2B2D31"
     }
 }
 
 CMD_PERM_LABELS = {
     "infract_roles": "/infract",
     "promote_roles": "/promote",
-    "staff_panel_roles": "/staff-panel"
+    "staff_panel_roles": "/staff-panel",
+    "warnings_roles": "/warnings"
 }
 
 PANEL_PERM_LABELS = {
@@ -68,13 +75,34 @@ def load_config():
 def save_config(data):
     with open(CONFIG_FILE, "w") as f:
         json.dump(data, f, indent=4)
+
+def load_warnings():
+    if not os.path.exists(WARNINGS_FILE):
+        return {}
+    with open(WARNINGS_FILE, "r") as f:
+        return json.load(f)
+
+def save_warnings(data):
+    with open(WARNINGS_FILE, "w") as f:
+        json.dump(data, f, indent=4)
+
+def add_warning_record(guild_id: int, user_id: int, mod_id: int, w_type: str, reason: str):
+    data = load_warnings()
+    g_key, u_key = str(guild_id), str(user_id)
+    data.setdefault(g_key, {}).setdefault(u_key, []).append({
+        "type": w_type,
+        "reason": reason,
+        "moderator_id": mod_id,
+        "date": datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
+    })
+    save_warnings(data)
 def build_main_setup_embed():
     return discord.Embed(
         title="Plaza Setup",
         description=(
             "🕓 Select **an option** to setup your server.\n\n"
             "❤️ Community Server\n"
-            "> If you ever have any issues with the bot or require assistance come and talk to someone in our Community Server. https://discord.gg/GJbP8asQXu"
+            "> If you ever have any issues with the bot or require assistance come and talk to someone in our Community Server. https://discord.gg"
         ),
         color=discord.Color.blurple()
     )
@@ -87,11 +115,7 @@ def build_permissions_embed(config: dict, selected_key: str, labels_dict: dict, 
     )
     for key, label in labels_dict.items():
         roles = [f"<@&{r}>" for r in config["permissions"].get(key, [])]
-        embed.add_field(
-            name=f"`{label}`",
-            value=", ".join(roles) if roles else "*Admin only*",
-            inline=False
-        )
+        embed.add_field(name=f"`{label}`", value=", ".join(roles) if roles else "*Admin only*", inline=False)
     return embed
 
 def build_module_embed(module_key: str, title_label: str, config: dict):
@@ -112,29 +136,38 @@ def build_module_embed(module_key: str, title_label: str, config: dict):
     )
 
 def build_staff_panel_setup_embed(config: dict):
-    log_ch = config["staff_panel"]["log_channel_id"]
+    sp = config["staff_panel"]
+    log_ch = sp["log_channel_id"]
     ch_text = f"<#{log_ch}>" if log_ch else "*Not set*"
     return discord.Embed(
         title="Staff Panel Settings",
         description=(
-            f"**Moderation Logs Channel:** {ch_text}\n\n"
-            "Select a logs channel below or tap **Manage Permissions** to choose which ranks can use Warn, Kick, Softban, Ban, and Unban."
+            f"**Moderation Logs Channel:** {ch_text}\n"
+            f"**Embed Title:** `{sp['embed_title']}`\n"
+            f"**Embed Color:** `#{sp['embed_color']}`\n"
+            f"**Embed Description:**\n```{sp['embed_description']}```\n"
+            "*Var: `{user}`*"
         ),
-        color=discord.Color.blurple()
+        color=int(sp["embed_color"], 16)
     )
 
 def build_staff_panel_embed(user: discord.Member):
-    return discord.Embed(
-        title="🛡️ Staff Moderation Panel",
-        description=(
-            f"Welcome, {user.mention}. Select a moderation action below.\n\n"
-            "• **Warn:** Log an official warning & DM the member\n"
-            "• **Kick:** Remove the member from the server\n"
-            "• **Softban:** Ban & immediately unban to clear 7 days of messages\n"
-            "• **Ban / Unban:** Permanently ban a member or unban by User ID"
-        ),
-        color=discord.Color.dark_theme()
-    )
+    sp = load_config()["staff_panel"]
+    desc = sp["embed_description"].replace("{user}", user.mention)
+    return discord.Embed(title=sp["embed_title"], description=desc, color=int(sp["embed_color"], 16))
+
+def build_warnings_embed(guild_id: int, member: discord.Member):
+    records = load_warnings().get(str(guild_id), {}).get(str(member.id), [])
+    embed = discord.Embed(title=f"📋 History for {member.display_name}", color=discord.Color.orange())
+    if not records:
+        embed.description = "No active warnings or infractions recorded."
+        return embed
+    lines = []
+    for idx, r in enumerate(records[-15:], start=max(1, len(records) - 14)):
+        lines.append(f"**{idx}. [{r['type']}]** {r['reason']}\n> By <@{r['moderator_id']}> • `{r['date']}`")
+    embed.description = "\n\n".join(lines)
+    embed.set_footer(text=f"Total entries: {len(records)}")
+    return embed
 class EmbedCustomizeModal(discord.ui.Modal):
     def __init__(self, module_key: str, title_label: str):
         super().__init__(title=f"Customize {title_label} Embed")
@@ -143,7 +176,7 @@ class EmbedCustomizeModal(discord.ui.Modal):
         config = load_config()[module_key]
         self.embed_title = discord.ui.TextInput(label="Embed Title", default=config["embed_title"], max_length=256)
         self.embed_desc = discord.ui.TextInput(
-            label="Description ({user},{rank},{type},{reason})",
+            label="Embed Description",
             style=discord.TextStyle.paragraph,
             default=config["embed_description"],
             max_length=2000
@@ -164,10 +197,13 @@ class EmbedCustomizeModal(discord.ui.Modal):
         config[self.module_key]["embed_description"] = self.embed_desc.value
         config[self.module_key]["embed_color"] = clean_hex.upper()
         save_config(config)
-        await interaction.response.edit_message(
-            embed=build_module_embed(self.module_key, self.title_label, config),
-            view=ModuleConfigView(self.module_key, self.title_label)
-        )
+        if self.module_key == "staff_panel":
+            await interaction.response.edit_message(embed=build_staff_panel_setup_embed(config), view=StaffPanelSetupView())
+        else:
+            await interaction.response.edit_message(
+                embed=build_module_embed(self.module_key, self.title_label, config),
+                view=ModuleConfigView(self.module_key, self.title_label)
+            )
 
 async def send_mod_log(guild: discord.Guild, title: str, target_str: str, moderator: discord.Member, reason: str, color: discord.Color):
     log_id = load_config()["staff_panel"].get("log_channel_id")
@@ -195,6 +231,7 @@ class ModActionModal(discord.ui.Modal):
         target = self.target
         try:
             if self.action == "warn":
+                add_warning_record(guild.id, target.id, interaction.user.id, "Panel Warning", reason)
                 try:
                     await target.send(f"⚠️ You were warned in **{guild.name}** for: {reason}")
                 except discord.Forbidden:
@@ -225,8 +262,7 @@ class UnbanModal(discord.ui.Modal):
     async def on_submit(self, interaction: discord.Interaction):
         try:
             uid = int(self.user_id_input.value.strip())
-            user_obj = discord.Object(id=uid)
-            await interaction.guild.unban(user_obj, reason=self.reason_input.value)
+            await interaction.guild.unban(discord.Object(id=uid), reason=self.reason_input.value)
             await send_mod_log(interaction.guild, "🔓 User Unbanned", f"<@{uid}> (`{uid}`)", interaction.user, self.reason_input.value, discord.Color.green())
             await interaction.response.send_message(f"✅ Unbanned user ID `{uid}`.", ephemeral=True)
         except ValueError:
@@ -241,7 +277,7 @@ class MainConfigSelect(discord.ui.Select):
             discord.SelectOption(label="Manage Permissions", value="permissions", description="Manage what commands roles can use", emoji="🛡️"),
             discord.SelectOption(label="Infractions", value="infractions", description="Set infraction channels and customize the embed", emoji="⚠️"),
             discord.SelectOption(label="Promotions", value="promotions", description="Set promotion channels and customize the embed", emoji="🎉"),
-            discord.SelectOption(label="Staff Panel", value="staff_panel", description="Set logs channel & action permissions", emoji="🔨")
+            discord.SelectOption(label="Staff Panel", value="staff_panel", description="Logs, permissions & embed for /staff-panel", emoji="🔨")
         ]
         super().__init__(placeholder="Config Menu", min_values=1, max_values=1, options=options)
 
@@ -277,26 +313,20 @@ class PermOptionSelect(discord.ui.Select):
     def __init__(self, current_key: str, labels_dict: dict, title_text: str):
         self.labels_dict = labels_dict
         self.title_text = title_text
-        options = [
-            discord.SelectOption(label=label, value=key, default=(key == current_key))
-            for key, label in labels_dict.items()
-        ]
+        options = [discord.SelectOption(label=label, value=key, default=(key == current_key)) for key, label in labels_dict.items()]
         super().__init__(placeholder="Select option to edit", min_values=1, max_values=1, options=options)
 
     async def callback(self, interaction: discord.Interaction):
         key = self.values[0]
-        config = load_config()
         await interaction.response.edit_message(
-            embed=build_permissions_embed(config, key, self.labels_dict, self.title_text),
+            embed=build_permissions_embed(load_config(), key, self.labels_dict, self.title_text),
             view=PermissionsView(key, self.labels_dict, self.title_text)
         )
 
 class PermRoleSelect(discord.ui.RoleSelect):
     def __init__(self, perm_key: str, labels_dict: dict, title_text: str):
         super().__init__(placeholder=f"Select roles for {labels_dict[perm_key]}", min_values=0, max_values=10)
-        self.perm_key = perm_key
-        self.labels_dict = labels_dict
-        self.title_text = title_text
+        self.perm_key, self.labels_dict, self.title_text = perm_key, labels_dict, title_text
 
     async def callback(self, interaction: discord.Interaction):
         config = load_config()
@@ -316,9 +346,7 @@ class PermissionsView(discord.ui.View):
 class ModuleChannelSelect(discord.ui.ChannelSelect):
     def __init__(self, module_key: str, title_label: str, field_key: str, placeholder: str):
         super().__init__(placeholder=placeholder, channel_types=[discord.ChannelType.text], min_values=1, max_values=1)
-        self.module_key = module_key
-        self.title_label = title_label
-        self.field_key = field_key
+        self.module_key, self.title_label, self.field_key = module_key, title_label, field_key
 
     async def callback(self, interaction: discord.Interaction):
         config = load_config()
@@ -332,8 +360,7 @@ class ModuleChannelSelect(discord.ui.ChannelSelect):
 class CustomizeEmbedButton(discord.ui.Button):
     def __init__(self, module_key: str, title_label: str):
         super().__init__(label="Customize Embed", style=discord.ButtonStyle.primary, emoji="🎨")
-        self.module_key = module_key
-        self.title_label = title_label
+        self.module_key, self.title_label = module_key, title_label
 
     async def callback(self, interaction: discord.Interaction):
         await interaction.response.send_modal(EmbedCustomizeModal(self.module_key, self.title_label))
@@ -361,9 +388,8 @@ class StaffPanelManagePermsButton(discord.ui.Button):
         super().__init__(label="Manage Permissions", style=discord.ButtonStyle.primary, emoji="🛡️")
 
     async def callback(self, interaction: discord.Interaction):
-        config = load_config()
         await interaction.response.edit_message(
-            embed=build_permissions_embed(config, "warn_roles", PANEL_PERM_LABELS, "Staff Panel Action Permissions"),
+            embed=build_permissions_embed(load_config(), "warn_roles", PANEL_PERM_LABELS, "Staff Panel Action Permissions"),
             view=PermissionsView("warn_roles", PANEL_PERM_LABELS, "Staff Panel Action Permissions")
         )
 
@@ -371,6 +397,7 @@ class StaffPanelSetupView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=300)
         self.add_item(StaffPanelLogSelect())
+        self.add_item(CustomizeEmbedButton("staff_panel", "Staff Panel"))
         self.add_item(StaffPanelManagePermsButton())
         self.add_item(BackToConfigSelect())
 
@@ -382,12 +409,11 @@ class TargetMemberSelect(discord.ui.UserSelect):
     async def callback(self, interaction: discord.Interaction):
         member = self.values[0]
         if not isinstance(member, discord.Member):
-            await interaction.response.send_message("❌ Please select a member currently in this server.", ephemeral=True)
+            await interaction.response.send_message("❌ Please select a member in this server.", ephemeral=True)
             return
-        if member.id == interaction.user.id or member.top_role >= interaction.user.top_role:
-            if not interaction.user.guild_permissions.administrator:
-                await interaction.response.send_message("❌ You cannot moderate yourself or a member with an equal/higher role.", ephemeral=True)
-                return
+        if (member.id == interaction.user.id or member.top_role >= interaction.user.top_role) and not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("❌ Cannot moderate yourself or an equal/higher role.", ephemeral=True)
+            return
         await interaction.response.send_modal(ModActionModal(self.action, member))
 
 class MemberSelectView(discord.ui.View):
@@ -398,8 +424,7 @@ def has_perm(interaction: discord.Interaction, perm_key: str) -> bool:
     if interaction.user.guild_permissions.administrator:
         return True
     allowed = load_config()["permissions"].get(perm_key, [])
-    user_roles = [r.id for r in interaction.user.roles]
-    return any(r_id in user_roles for r_id in allowed)
+    return any(r.id in allowed for r in interaction.user.roles)
 
 class StaffPanelView(discord.ui.View):
     def __init__(self, owner_id: int):
@@ -407,35 +432,32 @@ class StaffPanelView(discord.ui.View):
         self.owner_id = owner_id
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.owner_id:
-            await interaction.response.send_message("❌ Only the user who ran `/staff-panel` can use this panel.", ephemeral=True)
-            return False
-        if not has_perm(interaction, "staff_panel_roles"):
-            await interaction.response.send_message("❌ You no longer have permission to use `/staff-panel`.", ephemeral=True)
+        if interaction.user.id != self.owner_id or not has_perm(interaction, "staff_panel_roles"):
+            await interaction.response.send_message("❌ You cannot use this panel.", ephemeral=True)
             return False
         return True
 
-    async def start_member_action(self, interaction: discord.Interaction, action: str, perm_key: str):
+    async def start_action(self, interaction: discord.Interaction, action: str, perm_key: str):
         if not has_perm(interaction, perm_key):
             await interaction.response.send_message(f"❌ Your rank cannot use **{action.capitalize()}**.", ephemeral=True)
             return
-        await interaction.response.send_message(f"Select the member you want to **{action}**:", view=MemberSelectView(action), ephemeral=True)
+        await interaction.response.send_message(f"Select member to **{action}**:", view=MemberSelectView(action), ephemeral=True)
 
     @discord.ui.button(label="Warn", style=discord.ButtonStyle.secondary, emoji="⚠️")
     async def warn_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.start_member_action(interaction, "warn", "warn_roles")
+        await self.start_action(interaction, "warn", "warn_roles")
 
     @discord.ui.button(label="Kick", style=discord.ButtonStyle.primary, emoji="👢")
     async def kick_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.start_member_action(interaction, "kick", "kick_roles")
+        await self.start_action(interaction, "kick", "kick_roles")
 
     @discord.ui.button(label="Softban", style=discord.ButtonStyle.primary, emoji="🧹")
     async def softban_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.start_member_action(interaction, "softban", "softban_roles")
+        await self.start_action(interaction, "softban", "softban_roles")
 
     @discord.ui.button(label="Ban", style=discord.ButtonStyle.danger, emoji="🔨")
     async def ban_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.start_member_action(interaction, "ban", "ban_roles")
+        await self.start_action(interaction, "ban", "ban_roles")
 
     @discord.ui.button(label="Unban", style=discord.ButtonStyle.success, emoji="🔓")
     async def unban_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -443,6 +465,21 @@ class StaffPanelView(discord.ui.View):
             await interaction.response.send_message("❌ Your rank cannot use **Unban**.", ephemeral=True)
             return
         await interaction.response.send_modal(UnbanModal())
+
+class WarningsView(discord.ui.View):
+    def __init__(self, target: discord.Member):
+        super().__init__(timeout=120)
+        self.target = target
+
+    @discord.ui.button(label="Clear History", style=discord.ButtonStyle.danger, emoji="🗑️")
+    async def clear_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("❌ Only Administrators can clear warning history.", ephemeral=True)
+            return
+        data = load_warnings()
+        data.get(str(interaction.guild.id), {}).pop(str(self.target.id), None)
+        save_warnings(data)
+        await interaction.response.edit_message(embed=build_warnings_embed(interaction.guild.id, self.target), view=None)
 
 intents = discord.Intents.default()
 intents.members = True
@@ -454,9 +491,9 @@ async def on_ready():
         bot.tree.clear_commands(guild=guild)
         await bot.tree.sync(guild=guild)
     await bot.tree.sync()
-    print(f"Cleaned duplicates and synced commands as {bot.user}")
+    print(f"Synced commands as {bot.user}")
 
-async def execute_action(interaction: discord.Interaction, module_key: str, perm_key: str, user: discord.Member, rank: str, reason: str, inf_type: str = "N/A", proof: discord.Attachment = None):
+async def execute_action(interaction: discord.Interaction, module_key: str, perm_key: str, user: discord.Member, rank: str, reason: str, inf_type: str, proof: discord.Attachment, add_role: discord.Role, remove_role: discord.Role):
     if not has_perm(interaction, perm_key):
         await interaction.response.send_message("❌ You do not have permission to use this command.", ephemeral=True)
         return
@@ -464,15 +501,23 @@ async def execute_action(interaction: discord.Interaction, module_key: str, perm
     if not config["channel_id"]:
         await interaction.response.send_message("No channel configured yet. Run `/setup` first.", ephemeral=True)
         return
-    proof_url = proof.url if proof else "None provided"
+    role_notes = []
+    try:
+        if add_role:
+            await user.add_roles(add_role, reason=f"{inf_type} by {interaction.user}")
+            role_notes.append(f"+{add_role.name}")
+        if remove_role:
+            await user.remove_roles(remove_role, reason=f"{inf_type} by {interaction.user}")
+            role_notes.append(f"-{remove_role.name}")
+    except discord.Forbidden:
+        role_notes.append("⚠️ Role update failed (check bot role hierarchy)")
+    if module_key == "infractions":
+        add_warning_record(interaction.guild.id, user.id, interaction.user.id, inf_type, reason)
     desc = (
         config["embed_description"]
-        .replace("{user}", user.mention)
-        .replace("{rank}", rank)
-        .replace("{type}", inf_type)
-        .replace("{reason}", reason)
-        .replace("{moderator}", interaction.user.mention)
-        .replace("{proof}", proof_url)
+        .replace("{user}", user.mention).replace("{rank}", rank).replace("{type}", inf_type)
+        .replace("{reason}", reason).replace("{moderator}", interaction.user.mention)
+        .replace("{proof}", proof.url if proof else "None provided")
     )
     embed = discord.Embed(title=config["embed_title"], description=desc, color=int(config["embed_color"], 16))
     if proof:
@@ -485,7 +530,8 @@ async def execute_action(interaction: discord.Interaction, module_key: str, perm
             ch = interaction.guild.get_channel(config[ch_key])
             if ch:
                 await ch.send(embed=embed)
-    await interaction.response.send_message(f"✅ Logged for {user.mention}.", ephemeral=True)
+    note = f" ({', '.join(role_notes)})" if role_notes else ""
+    await interaction.response.send_message(f"✅ Logged for {user.mention}{note}.", ephemeral=True)
 
 INFRACTION_TYPES = [
     app_commands.Choice(name="Warning 1", value="Warning 1"),
@@ -511,12 +557,19 @@ async def staff_panel(interaction: discord.Interaction):
     await interaction.response.send_message(embed=build_staff_panel_embed(interaction.user), view=StaffPanelView(interaction.user.id), ephemeral=True)
 
 @bot.tree.command(name="promote", description="Promote a member")
-async def promote(interaction: discord.Interaction, user: discord.Member, rank: str, reason: str, proof: discord.Attachment = None):
-    await execute_action(interaction, "promotions", "promote_roles", user, rank, reason, "Promotion", proof)
+async def promote(interaction: discord.Interaction, user: discord.Member, rank: str, reason: str, add_role: discord.Role = None, remove_role: discord.Role = None, proof: discord.Attachment = None):
+    await execute_action(interaction, "promotions", "promote_roles", user, rank, reason, "Promotion", proof, add_role, remove_role)
 
 @bot.tree.command(name="infract", description="Issue an infraction to a member")
 @app_commands.choices(infraction_type=INFRACTION_TYPES)
-async def infract(interaction: discord.Interaction, user: discord.Member, infraction_type: app_commands.Choice[str], rank: str, reason: str, proof: discord.Attachment = None):
-    await execute_action(interaction, "infractions", "infract_roles", user, rank, reason, infraction_type.value, proof)
+async def infract(interaction: discord.Interaction, user: discord.Member, infraction_type: app_commands.Choice[str], rank: str, reason: str, add_role: discord.Role = None, remove_role: discord.Role = None, proof: discord.Attachment = None):
+    await execute_action(interaction, "infractions", "infract_roles", user, rank, reason, infraction_type.value, proof, add_role, remove_role)
+
+@bot.tree.command(name="warnings", description="View a member's warning and infraction history")
+async def warnings(interaction: discord.Interaction, user: discord.Member):
+    if not has_perm(interaction, "warnings_roles"):
+        await interaction.response.send_message("❌ You do not have permission to use `/warnings`.", ephemeral=True)
+        return
+    await interaction.response.send_message(embed=build_warnings_embed(interaction.guild.id, user), view=WarningsView(user), ephemeral=True)
 
 bot.run(os.environ["DISCORD_TOKEN"])
